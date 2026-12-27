@@ -22,7 +22,7 @@ func runWithClient(args []string, client *SlackMockClient) (exitCode int, stdout
 	newClient := func(token string) SlackClient {
 		return client
 	}
-	exitCode = runWith(args, &outBuf, &errBuf, newClient)
+	exitCode = runWith(args, nil, &outBuf, &errBuf, newClient)
 	return exitCode, outBuf.String(), errBuf.String()
 }
 
@@ -170,7 +170,7 @@ func Test_runWith_profile_suppliesTokenAndChannel(t *testing.T) {
 			var gotToken string
 			var outBuf bytes.Buffer
 			args := []string{"slack-quickpost", "--profile", profileName, "--text", "hello"}
-			code := runWith(args, &outBuf, io.Discard, func(token string) SlackClient {
+			code := runWith(args, nil, &outBuf, io.Discard, func(token string) SlackClient {
 				gotToken = token
 				return NewSlackMockClient()
 			})
@@ -255,7 +255,7 @@ func Test_runWith_stdoutWriteFailureAfterPost(t *testing.T) {
 	mock := NewSlackMockClient()
 	var errBuf bytes.Buffer
 	args := []string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123", "--text", "hello"}
-	code := runWith(args, closedWriter{}, &errBuf, func(token string) SlackClient {
+	code := runWith(args, nil, closedWriter{}, &errBuf, func(token string) SlackClient {
 		return mock
 	})
 
@@ -277,7 +277,7 @@ func Test_runWith_stdoutWriteFailureAfterDelete(t *testing.T) {
 	mock := NewSlackMockClient()
 	var errBuf bytes.Buffer
 	args := []string{"slack-quickpost", "--token", "xoxb-test", "--delete", "https://example.slack.com/archives/C123/p1700000000000200"}
-	code := runWith(args, closedWriter{}, &errBuf, func(token string) SlackClient {
+	code := runWith(args, nil, closedWriter{}, &errBuf, func(token string) SlackClient {
 		return mock
 	})
 
@@ -756,6 +756,45 @@ func Test_runWith_help(t *testing.T) {
 			}
 			if stdout != "" {
 				t.Errorf("stdout = %q, want empty", stdout)
+			}
+		})
+	}
+}
+
+func TestPipedText(t *testing.T) {
+	t.Setenv("SLACK_QUICKPOST_PROFILE", "")
+	args := []string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123"}
+	for _, tt := range []struct {
+		name  string
+		text  string
+		flags []string
+		want  string
+	}{
+		{"multiline", "hello\nworld\n", nil, "message"},
+		{"empty pipe", "", nil, "error"},
+		{"oversize", strings.Repeat("a", 3001), nil, "file"},
+		{"explicit text wins", strings.Repeat("b", 3001), []string{"--text", "hello"}, "message"},
+		{"empty explicit flag", "ignored", []string{"--text="}, "error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			go func() {
+				defer w.Close()
+				_, _ = io.WriteString(w, tt.text)
+			}()
+			mock := NewSlackMockClient()
+			var out bytes.Buffer
+			code := runWith(append(args, tt.flags...), r, &out, io.Discard, func(string) SlackClient { return mock })
+			if tt.want == "error" {
+				if code == 0 || !strings.Contains(out.String(), "is required") || len(mock.PostMessageCalls)+len(mock.UploadFileCalls) != 0 {
+					t.Fatalf("unexpected result %d %s", code, out.String())
+				}
+			} else if code != 0 || mock.ContentType != tt.want {
+				t.Fatalf("result %d %s, got %s, want %s", code, out.String(), mock.ContentType, tt.want)
 			}
 		})
 	}

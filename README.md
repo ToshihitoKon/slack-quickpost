@@ -150,6 +150,9 @@ slack-quickpost \
   --username [DISPLAY_USERNAME] \
   --icon [ICON_EMOJI]
 
+# pipe text into the command when no explicit input option is supplied
+cat message.txt | slack-quickpost --channel C123
+
 # text given textfile path and icon given image url
 slack-quickpost \
   --channel [CHANNEL_ID] \
