@@ -73,8 +73,13 @@ case: text given by heredoc
 EOS
 
 # empty stdin is an error
-if post < /dev/null; then exit 1; fi
-if printf '' | post; then exit 1; fi
+assertInputRequired() {
+    local output
+    if output=$(post); then return 1; fi
+    [[ "$output" == *"non-empty stdin is required"* ]]
+}
+assertInputRequired < /dev/null
+printf '' | assertInputRequired
 
 cat << EOS > "${tempdir}/slack-quickpost-test2.txt"
 case given textfile path as file.

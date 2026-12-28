@@ -22,7 +22,7 @@ _slack-quickpost() {
     '--nofail[exit with code 0 even on failure (except flag parse errors)]' \
     '--profile=[slack quickpost profile name]:profile:_slack-quickpost_profiles' \
     '--snippet[post text as snippet]' \
-    '--text=[post text]:text: ' \
+    '--text=[post text (read from stdin if no input option is given)]:text: ' \
     '--textfile=[post text file path]:file:_files' \
     '--thread-ts=[post under thread]:thread ts: ' \
     '--token=[slack app OAuth token]:token: ' \

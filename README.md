@@ -177,7 +177,8 @@ In `--text`, the two characters `\n` are converted to a newline.
 `--textfile` and stdin are posted as is.
 
 stdin is read until EOF only when none of `--text`, `--textfile`, `--blocks`
-and `--file` is given and stdin is not a terminal. Empty stdin is an error.
+and `--file` is given and stdin is a pipe or a redirected file. Empty stdin is
+an error.
 In a `while read` loop, always pass one of these options; otherwise the
 command consumes the rest of the loop's input and posts it.
 
@@ -302,7 +303,7 @@ See [CHANGES.md](CHANGES.md) for breaking changes in v0.11.0.
 --nofail             exit with code 0 even on failure (except flag parse errors)
 --profile string     slack quickpost profile name
 --snippet            post text as snippet
---text string        post text
+--text string        post text (read from stdin if no input option is given)
 --textfile string    post text file path
 --thread-ts string   post under thread
 --token string       slack app OAuth token

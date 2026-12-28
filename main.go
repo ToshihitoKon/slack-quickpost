@@ -160,11 +160,11 @@ func specifiedFlags(fs *flag.FlagSet, names []string) []string {
 
 const inputRequiredMessage = "one of --text, --textfile, --blocks, --file or non-empty stdin is required"
 
-// 端末を読むと入力待ちで止まるため、キャラクタデバイスは除く。
-// パイプと通常ファイルだけを許可する形にしないのは、Node.js の child_process などが stdin をソケットで渡すため
+// Node.js の child_process などは stdin に既定でソケットを渡し、親が閉じるまで EOF にならない。
+// 「端末以外なら読む」という条件ではそこで待ち続けてしまうため、パイプと通常ファイルだけを読む
 func isReadableStdin(stdin *os.File) bool {
 	info, err := stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice == 0
+	return err == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeNamedPipe != 0)
 }
 
 func readStdin(stdin *os.File) (string, error) {
@@ -220,7 +220,7 @@ func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient 
 		optCompletion = &completionShellValue{}
 
 		// mode: post text
-		optText     = fs.String("text", "", "post text")
+		optText     = fs.String("text", "", "post text (read from stdin if no input option is given)")
 		optTextFile = fs.String("textfile", "", "post text file path")
 		snippetMode = fs.Bool("snippet", false, "post text as snippet")
 
@@ -248,7 +248,8 @@ func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient 
 
 		noFail = fs.Bool("nofail", false, "exit with code 0 even on failure (except flag parse errors)")
 
-		errText []string
+		errText    []string
+		readsStdin bool
 	)
 	fs.Var(optDelete, "delete", "delete message or file by its url")
 	fs.Var(optCompletion, "completion", "print shell completion script (bash or zsh)")
@@ -351,15 +352,8 @@ func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient 
 			opts.mode = modeFile
 		// --text= のような空の指定を stdin で補うと指定ミスに気づけないため、フラグが 1 つでもあれば読まない
 		case len(modes) == 0 && isReadableStdin(stdin):
-			// 他のエラーで投稿しないと決まっているときに読むと、stdin が閉じられるまでエラーを出せない
-			if len(errText) == 0 {
-				text, err := readStdin(stdin)
-				if err != nil {
-					errText = append(errText, err.Error())
-				}
-				opts.text = text
-				opts.mode = modeText
-			}
+			readsStdin = true
+			opts.mode = modeText
 		default:
 			errText = append(errText, inputRequiredMessage)
 		}
@@ -367,6 +361,15 @@ func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient 
 
 	if 0 < len(errText) {
 		return writeError(stdout, strings.Join(errText, "\n"), *noFail)
+	}
+
+	// channel や token の不足で投稿できないときは、stdin の EOF を待たずにエラーを返したいので、ここまで読まずにおく
+	if readsStdin {
+		text, err := readStdin(stdin)
+		if err != nil {
+			return writeError(stdout, err.Error(), *noFail)
+		}
+		opts.text = text
 	}
 
 	opts.slackClient = newClient(opts.token)
