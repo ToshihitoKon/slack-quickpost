@@ -58,6 +58,24 @@ case given text filepath.
 EOS
 post --textfile "${tempdir}/slack-quickpost-test1.txt"
 
+# text given by stdin
+printf 'case: text given by pipe\nsecond line\n' | post \
+    --username "given username 5" \
+    --icon "thumbsup"
+
+echo "case: text given by pipe with snippet option" | post --snippet
+
+echo "case: text given by redirected file" > "${tempdir}/slack-quickpost-stdin.txt"
+post < "${tempdir}/slack-quickpost-stdin.txt"
+
+post << EOS
+case: text given by heredoc
+EOS
+
+# empty stdin is an error
+if post < /dev/null; then exit 1; fi
+if printf '' | post; then exit 1; fi
+
 cat << EOS > "${tempdir}/slack-quickpost-test2.txt"
 case given textfile path as file.
 post file mode, ignore username and icon.
