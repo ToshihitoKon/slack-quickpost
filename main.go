@@ -172,7 +172,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	return runWith(args, stdout, stderr, func(token string) SlackClient {
+	return runWith(args, os.Stdin, stdout, stderr, func(token string) SlackClient {
 		return slack.New(token)
 	})
 }
@@ -188,7 +188,7 @@ func writeError(stdout io.Writer, msg string, noFail bool) int {
 	return 1
 }
 
-func runWith(args []string, stdout, stderr io.Writer, newClient func(token string) SlackClient) int {
+func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient func(token string) SlackClient) int {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -306,7 +306,8 @@ func runWith(args []string, stdout, stderr io.Writer, newClient func(token strin
 			errText = append(errText, "channel is required")
 		}
 
-		if modes := specifiedFlags(fs, postModeFlags); 1 < len(modes) {
+		modes := specifiedFlags(fs, postModeFlags)
+		if 1 < len(modes) {
 			errText = append(errText, fmt.Sprintf("%s cannot be used together", strings.Join(modes, ", ")))
 		}
 
@@ -329,6 +330,20 @@ func runWith(args []string, stdout, stderr io.Writer, newClient func(token strin
 			opts.filepath = *optFile
 			opts.mode = modeFile
 		default:
+			// Only read a pipe when no explicit input was selected. Never wait on a terminal.
+			if stdin != nil && len(modes) == 0 && len(errText) == 0 {
+				if info, err := stdin.Stat(); err == nil && info.Mode()&os.ModeNamedPipe != 0 {
+					data, err := io.ReadAll(stdin)
+					if err != nil {
+						return writeError(stdout, fmt.Sprintf("failed to read stdin: %s", err), *noFail)
+					}
+					if len(data) > 0 {
+						opts.text = string(data)
+						opts.mode = modeText
+						break
+					}
+				}
+			}
 			errText = append(errText, "one of --text, --textfile, --blocks or --file is required")
 		}
 	}
