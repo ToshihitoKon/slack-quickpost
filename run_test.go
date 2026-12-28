@@ -18,11 +18,15 @@ func runWithMock(args []string) (exitCode int, stdout, stderr string) {
 }
 
 func runWithClient(args []string, client *SlackMockClient) (exitCode int, stdout, stderr string) {
+	return runWithStdin(args, nil, client)
+}
+
+func runWithStdin(args []string, stdin *os.File, client *SlackMockClient) (exitCode int, stdout, stderr string) {
 	var outBuf, errBuf bytes.Buffer
 	newClient := func(token string) SlackClient {
 		return client
 	}
-	exitCode = runWith(args, nil, &outBuf, &errBuf, newClient)
+	exitCode = runWith(args, stdin, &outBuf, &errBuf, newClient)
 	return exitCode, outBuf.String(), errBuf.String()
 }
 
@@ -484,7 +488,7 @@ func Test_runWith_errorCases(t *testing.T) {
 		{
 			title:      "no mode specified",
 			args:       []string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123"},
-			wantSubstr: "one of --text, --textfile, --blocks or --file is required",
+			wantSubstr: "one of --text, --textfile, --blocks, --file or non-empty stdin is required",
 		},
 		{
 			title:      "multiple post modes",
@@ -761,40 +765,224 @@ func Test_runWith_help(t *testing.T) {
 	}
 }
 
-func TestPipedText(t *testing.T) {
-	t.Setenv("SLACK_QUICKPOST_PROFILE", "")
-	args := []string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123"}
-	for _, tt := range []struct {
-		name  string
-		text  string
-		flags []string
-		want  string
+// stdinPipe は content が流れたあとに EOF になるパイプの読み取り側を返す
+func stdinPipe(t *testing.T, content string) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %s", err)
+	}
+	t.Cleanup(func() { r.Close() })
+	go func() {
+		defer w.Close()
+		_, _ = io.WriteString(w, content)
+	}()
+	return r
+}
+
+func openStdin(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("failed to open stdin: %s", err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+func stdinFile(t *testing.T, content string) *os.File {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stdin.txt")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("failed to write stdin file: %s", err)
+	}
+	return openStdin(t, path)
+}
+
+func Test_runWith_stdin_postsText(t *testing.T) {
+	sources := []struct {
+		title string
+		open  func(t *testing.T, content string) *os.File
 	}{
-		{"multiline", "hello\nworld\n", nil, "message"},
-		{"empty pipe", "", nil, "error"},
-		{"oversize", strings.Repeat("a", 3001), nil, "file"},
-		{"explicit text wins", strings.Repeat("b", 3001), []string{"--text", "hello"}, "message"},
-		{"empty explicit flag", "ignored", []string{"--text="}, "error"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
+		{"pipe", stdinPipe},
+		{"redirected file", stdinFile},
+	}
+	tests := []struct {
+		title     string
+		content   string
+		extraArgs []string
+		wantText  string
+	}{
+		{"multiline", "hello\nworld\n", nil, "hello\nworld\n"},
+		// --text と違い、2 文字の \n は改行に変換しない
+		{"backslash n", `hello\nworld`, nil, `hello\nworld`},
+		{"at snippet limit", strings.Repeat("a", 3000), nil, strings.Repeat("a", 3000)},
+		{"explicit text wins", "from stdin", []string{"--text", "from option"}, "from option"},
+	}
+	for _, source := range sources {
+		for _, tt := range tests {
+			t.Run(source.title+"/"+tt.title, func(t *testing.T) {
+				t.Setenv("SLACK_TOKEN", "")
+				t.Setenv("SLACK_QUICKPOST_PROFILE", "")
+
+				client := NewSlackMockClient()
+				args := append([]string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123"}, tt.extraArgs...)
+				code, stdout, _ := runWithStdin(args, source.open(t, tt.content), client)
+
+				if code != 0 {
+					t.Fatalf("exit code = %d, want 0 (stdout = %q)", code, stdout)
+				}
+				if !slices.Equal(client.PostMessageTexts, []string{tt.wantText}) {
+					t.Errorf("posted texts = %q, want [%q]", client.PostMessageTexts, tt.wantText)
+				}
+				if len(client.UploadFileCalls) != 0 {
+					t.Errorf("UploadFile calls = %d, want 0", len(client.UploadFileCalls))
+				}
+			})
+		}
+	}
+}
+
+func Test_runWith_stdin_uploadsSnippet(t *testing.T) {
+	tests := []struct {
+		title     string
+		content   string
+		extraArgs []string
+	}{
+		// パイプのバッファ（Linux / macOS で 64KiB）より大きくし、1 回の Read で読み切れない入力にする
+		{"over limit", strings.Repeat("0123456789", 10_000), nil},
+		{"snippet option", "hello\nworld\n", []string{"--snippet"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.title, func(t *testing.T) {
+			t.Setenv("SLACK_TOKEN", "")
+			t.Setenv("SLACK_QUICKPOST_PROFILE", "")
+
+			client := NewSlackMockClient()
+			args := append([]string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123"}, tt.extraArgs...)
+			code, stdout, _ := runWithStdin(args, stdinPipe(t, tt.content), client)
+
+			if code != 0 {
+				t.Fatalf("exit code = %d, want 0 (stdout = %q)", code, stdout)
+			}
+			if len(client.UploadFileCalls) != 1 || len(client.PostMessageCalls) != 0 {
+				t.Fatalf("calls: UploadFile=%d PostMessage=%d, want 1 and 0", len(client.UploadFileCalls), len(client.PostMessageCalls))
+			}
+			uploaded, err := io.ReadAll(client.UploadFileCalls[0].Reader)
+			if err != nil {
+				t.Fatalf("failed to read uploaded content: %s", err)
+			}
+			if string(uploaded) != tt.content {
+				t.Errorf("uploaded %d bytes differ from stdin (%d bytes)", len(uploaded), len(tt.content))
+			}
+			if got := client.UploadFileCalls[0].FileSize; got != len(tt.content) {
+				t.Errorf("file size = %d, want %d", got, len(tt.content))
+			}
+		})
+	}
+}
+
+func Test_runWith_stdin_errorCases(t *testing.T) {
+	const inputRequired = "one of --text, --textfile, --blocks, --file or non-empty stdin is required"
+	tests := []struct {
+		title     string
+		stdin     func(t *testing.T) *os.File
+		extraArgs []string
+		wantError string
+	}{
+		{"empty pipe", func(t *testing.T) *os.File { return stdinPipe(t, "") }, nil, inputRequired},
+		{"empty file", func(t *testing.T) *os.File { return stdinFile(t, "") }, nil, inputRequired},
+		{"null device", func(t *testing.T) *os.File { return openStdin(t, os.DevNull) }, nil, inputRequired},
+		// 空文字指定でも指定ありとして扱い、stdin で補わない
+		{"empty text option", func(t *testing.T) *os.File { return stdinPipe(t, "ignored") }, []string{"--text="}, inputRequired},
+	}
+	for _, tt := range tests {
+		t.Run(tt.title, func(t *testing.T) {
+			t.Setenv("SLACK_TOKEN", "")
+			t.Setenv("SLACK_QUICKPOST_PROFILE", "")
+
+			client := NewSlackMockClient()
+			args := append([]string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123"}, tt.extraArgs...)
+			code, stdout, _ := runWithStdin(args, tt.stdin(t), client)
+
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			assertStdoutIsErrorJSON(t, stdout, tt.wantError)
+			if client.ContentType != "" {
+				t.Errorf("unexpected %s call", client.ContentType)
+			}
+		})
+	}
+}
+
+func Test_runWith_stdin_readFailure_returnsError(t *testing.T) {
+	tests := []struct {
+		title     string
+		extraArgs []string
+		wantCode  int
+	}{
+		{"without nofail", nil, 1},
+		{"with nofail", []string{"--nofail"}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.title, func(t *testing.T) {
+			t.Setenv("SLACK_TOKEN", "")
+			t.Setenv("SLACK_QUICKPOST_PROFILE", "")
+
+			// パイプの書き込み側は Stat では普通のパイプに見え、Read だけが失敗する
 			r, w, err := os.Pipe()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("failed to create pipe: %s", err)
 			}
 			defer r.Close()
-			go func() {
-				defer w.Close()
-				_, _ = io.WriteString(w, tt.text)
-			}()
-			mock := NewSlackMockClient()
-			var out bytes.Buffer
-			code := runWith(append(args, tt.flags...), r, &out, io.Discard, func(string) SlackClient { return mock })
-			if tt.want == "error" {
-				if code == 0 || !strings.Contains(out.String(), "is required") || len(mock.PostMessageCalls)+len(mock.UploadFileCalls) != 0 {
-					t.Fatalf("unexpected result %d %s", code, out.String())
-				}
-			} else if code != 0 || mock.ContentType != tt.want {
-				t.Fatalf("result %d %s, got %s, want %s", code, out.String(), mock.ContentType, tt.want)
+			defer w.Close()
+
+			client := NewSlackMockClient()
+			args := append([]string{"slack-quickpost", "--token", "xoxb-test", "--channel", "C123"}, tt.extraArgs...)
+			code, stdout, _ := runWithStdin(args, w, client)
+
+			if code != tt.wantCode {
+				t.Errorf("exit code = %d, want %d", code, tt.wantCode)
+			}
+			assertStdoutIsErrorJSON(t, stdout, "failed to read stdin")
+			if client.ContentType != "" {
+				t.Errorf("unexpected %s call", client.ContentType)
+			}
+		})
+	}
+}
+
+func Test_runWith_stdin_otherErrors_leaveStdinUnread(t *testing.T) {
+	tests := []struct {
+		title     string
+		args      []string
+		wantError string
+	}{
+		{"channel missing", []string{"slack-quickpost", "--token", "xoxb-test"}, "channel is required"},
+		{"token missing", []string{"slack-quickpost", "--channel", "C123"}, "slack token is required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.title, func(t *testing.T) {
+			t.Setenv("SLACK_TOKEN", "")
+			t.Setenv("SLACK_QUICKPOST_PROFILE", "")
+
+			stdin := stdinPipe(t, "hello")
+			code, stdout, _ := runWithStdin(tt.args, stdin, NewSlackMockClient())
+
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			// 本文は渡せているので、入力が無いというエラーを併記しない
+			if want := "{\"error\":\"" + tt.wantError + "\"}\n"; stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+			rest, err := io.ReadAll(stdin)
+			if err != nil {
+				t.Fatalf("failed to read the rest of stdin: %s", err)
+			}
+			if string(rest) != "hello" {
+				t.Errorf("rest of stdin = %q, want %q", rest, "hello")
 			}
 		})
 	}
