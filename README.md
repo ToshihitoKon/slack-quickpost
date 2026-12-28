@@ -150,8 +150,9 @@ slack-quickpost \
   --username [DISPLAY_USERNAME] \
   --icon [ICON_EMOJI]
 
-# pipe text into the command when no explicit input option is supplied
-cat message.txt | slack-quickpost --channel C123
+# text given by stdin (pipe or redirect)
+cat [FILEPATH] | slack-quickpost --channel [CHANNEL_ID]
+slack-quickpost --channel [CHANNEL_ID] < [FILEPATH]
 
 # text given textfile path and icon given image url
 slack-quickpost \
@@ -173,7 +174,13 @@ slack-quickpost \
 ```
 
 In `--text`, the two characters `\n` are converted to a newline.
-`--textfile` is posted as is.
+`--textfile` and stdin are posted as is.
+
+stdin is read until EOF only when none of `--text`, `--textfile`, `--blocks`
+and `--file` is given and stdin is a pipe or a redirected file. Empty stdin is
+an error.
+In a `while read` loop, always pass one of these options; otherwise the
+command consumes the rest of the loop's input and posts it.
 
 `--blocks` takes a JSON array of blocks, not a single block object.
 
@@ -296,7 +303,7 @@ See [CHANGES.md](CHANGES.md) for breaking changes in v0.11.0.
 --nofail             exit with code 0 even on failure (except flag parse errors)
 --profile string     slack quickpost profile name
 --snippet            post text as snippet
---text string        post text
+--text string        post text (read from stdin if no input option is given)
 --textfile string    post text file path
 --thread-ts string   post under thread
 --token string       slack app OAuth token
@@ -306,8 +313,8 @@ See [CHANGES.md](CHANGES.md) for breaking changes in v0.11.0.
 
 - `--text`, `--textfile`, `--blocks` and `--file` are mutually exclusive,
   even when one of them is given an empty value.
-- `--snippet` only applies to `--text` / `--textfile`; it is ignored with
-  `--blocks` and `--file`.
+- `--snippet` only applies to `--text` / `--textfile` / stdin; it is ignored
+  with `--blocks` and `--file`.
 - `--username`, `--icon` and `--icon-url` are ignored for `--file` and
   snippet uploads (including auto-snippets over 3000 bytes).
 - When both `--icon` and `--icon-url` are given, `--icon` is used.

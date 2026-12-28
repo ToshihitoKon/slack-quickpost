@@ -9,11 +9,16 @@ const (
 	mockUploadFileID         = "F0000MOCK"
 )
 
+type postMessageCall struct {
+	channel string
+	text    string
+}
+
 type SlackMockClient struct {
 	ContentType string
 
 	UploadFileCalls    []slack.UploadFileParameters
-	PostMessageCalls   []string
+	PostMessageCalls   []postMessageCall
 	DeleteMessageCalls []MessageRef
 	DeleteFileCalls    []string
 
@@ -32,8 +37,12 @@ func (smc *SlackMockClient) UploadFile(params slack.UploadFileParameters) (*slac
 }
 
 func (smc *SlackMockClient) PostMessage(channel string, opts ...slack.MsgOption) (string, string, error) {
+	_, values, err := slack.UnsafeApplyMsgOptions("", channel, "", opts...)
+	if err != nil {
+		return "", "", err
+	}
 	smc.ContentType = "message"
-	smc.PostMessageCalls = append(smc.PostMessageCalls, channel)
+	smc.PostMessageCalls = append(smc.PostMessageCalls, postMessageCall{channel: channel, text: values.Get("text")})
 	return channel, mockPostMessageTimestamp, nil
 }
 
