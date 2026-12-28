@@ -158,6 +158,26 @@ func specifiedFlags(fs *flag.FlagSet, names []string) []string {
 	return specified
 }
 
+const inputRequiredMessage = "one of --text, --textfile, --blocks, --file or non-empty stdin is required"
+
+// 端末を読むと入力待ちで止まるため、キャラクタデバイスは除く。
+// パイプと通常ファイルだけを許可する形にしないのは、Node.js の child_process などが stdin をソケットで渡すため
+func isReadableStdin(stdin *os.File) bool {
+	info, err := stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice == 0
+}
+
+func readStdin(stdin *os.File) (string, error) {
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		return "", fmt.Errorf("failed to read stdin: %w", err)
+	}
+	if len(data) == 0 {
+		return "", errors.New(inputRequiredMessage)
+	}
+	return string(data), nil
+}
+
 func strGetFirstOne(vars ...string) string {
 	for _, v := range vars {
 		if v != "" {
@@ -329,22 +349,19 @@ func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient 
 		case *optFile != "":
 			opts.filepath = *optFile
 			opts.mode = modeFile
-		default:
-			// Only read a pipe when no explicit input was selected. Never wait on a terminal.
-			if stdin != nil && len(modes) == 0 && len(errText) == 0 {
-				if info, err := stdin.Stat(); err == nil && info.Mode()&os.ModeNamedPipe != 0 {
-					data, err := io.ReadAll(stdin)
-					if err != nil {
-						return writeError(stdout, fmt.Sprintf("failed to read stdin: %s", err), *noFail)
-					}
-					if len(data) > 0 {
-						opts.text = string(data)
-						opts.mode = modeText
-						break
-					}
+		// --text= のような空の指定を stdin で補うと指定ミスに気づけないため、フラグが 1 つでもあれば読まない
+		case len(modes) == 0 && isReadableStdin(stdin):
+			// 他のエラーで投稿しないと決まっているときに読むと、stdin が閉じられるまでエラーを出せない
+			if len(errText) == 0 {
+				text, err := readStdin(stdin)
+				if err != nil {
+					errText = append(errText, err.Error())
 				}
+				opts.text = text
+				opts.mode = modeText
 			}
-			errText = append(errText, "one of --text, --textfile, --blocks or --file is required")
+		default:
+			errText = append(errText, inputRequiredMessage)
 		}
 	}
 

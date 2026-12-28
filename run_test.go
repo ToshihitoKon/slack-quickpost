@@ -799,6 +799,27 @@ func stdinFile(t *testing.T, content string) *os.File {
 	return openStdin(t, path)
 }
 
+// 端末はテスト環境で用意できないため、同じキャラクタデバイスの os.DevNull で代用する
+func Test_isReadableStdin(t *testing.T) {
+	tests := []struct {
+		title string
+		stdin *os.File
+		want  bool
+	}{
+		{"pipe", stdinPipe(t, "hello"), true},
+		{"regular file", stdinFile(t, "hello"), true},
+		{"character device", openStdin(t, os.DevNull), false},
+		{"nil", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.title, func(t *testing.T) {
+			if got := isReadableStdin(tt.stdin); got != tt.want {
+				t.Errorf("isReadableStdin() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func Test_runWith_stdin_postsText(t *testing.T) {
 	sources := []struct {
 		title string
