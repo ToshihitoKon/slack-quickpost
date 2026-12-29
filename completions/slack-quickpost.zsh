@@ -16,7 +16,7 @@ _slack-quickpost() {
     '--blocks=[post BlockKit json]:json: ' \
     '--channel=[post slack channel id]:channel id: ' \
     '--delete=[delete message or file by its url]:url: ' \
-    '--file=[post file path]:file:_files' \
+    '*--file=[post file path (repeat for multiple files in one message)]:file:_files' \
     '--icon=[icon emoji]:emoji: ' \
     '--icon-url=[icon image url]:url: ' \
     '--nofail[exit with code 0 even on failure (except flag parse errors)]' \

@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+### Breaking changes
+
+- Repeating `--file` previously uploaded only the last path. Now all paths
+  are attached to one message. If a script uses a later `--file` to override
+  an earlier one, pass only the final path. Multiple attachments return
+  `files` in argument order. Single files and snippets still return `file`.
+- File and snippet uploads now include `timestamp` when available. Check for
+  `file` or `files` to identify uploads instead of relying on a missing
+  `timestamp`.
+
 ## v0.11.0
 
 ### Breaking changes
