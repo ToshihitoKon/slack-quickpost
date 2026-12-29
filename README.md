@@ -190,7 +190,17 @@ command consumes the rest of the loop's input and posts it.
 slack-quickpost \
   --channel [CHANNEL_ID] \
   --file [FILE_PATH]
+
+# attach both files to one message
+slack-quickpost \
+  --channel [CHANNEL_ID] \
+  --file report.pdf \
+  --file "sales, 2026.csv"
 ```
+
+Repeat `--file` once per path. Commas are part of the filename.
+Use `--thread-ts` to post all attachments in one thread reply.
+If any file fails to upload, the command stops before posting the message.
 
 ### delete message or file
 
@@ -256,13 +266,22 @@ On success:
 Deleting a file with `--delete` prints `{"file":"F0123ABCD"}` instead (see
 [delete message or file](#delete-message-or-file)).
 
-The `timestamp` key is omitted when it is not available (e.g. `--file` /
-snippet uploads, since the Slack API used for file uploads does not return a
-message timestamp).
+For files and snippets, `channel` is the requested channel ID. A single file
+or snippet has a `file` ID. Multiple attachments have a `files` array of IDs
+in command-line order.
 
-For the same uploads, `channel` is the requested channel value, not a value
-echoed back from the Slack API — the upload API response does not include
-one. `file` holds the uploaded file's ID:
+```json
+{"channel":"C123","timestamp":"1234567890.123456","file":"F0123ABCD"}
+```
+
+```json
+{"channel":"C123","timestamp":"1234567890.123456","files":["F0123ABCD","F0456EFGH"]}
+```
+
+After the upload, slack-quickpost calls [`files.info`](https://docs.slack.dev/reference/methods/files.info/)
+once for the first file to look up the message timestamp. This lookup needs
+`files:read`. If it fails or Slack hasn't listed the share yet, the upload
+still succeeds and the `timestamp` key is omitted.
 
 ```json
 {"channel":"C123","file":"F0123ABCD"}
@@ -288,7 +307,7 @@ Exceptions to "stdout is JSON-only":
   code `2`; nothing is printed to stdout, and `--nofail` has no effect on
   this exit code.
 
-See [CHANGES.md](CHANGES.md) for breaking changes in v0.11.0.
+See [CHANGES.md](CHANGES.md) for breaking changes.
 
 ## command options
 
@@ -297,7 +316,7 @@ See [CHANGES.md](CHANGES.md) for breaking changes in v0.11.0.
 --channel string     post slack channel id
 --completion string  print shell completion script (bash or zsh)
 --delete string      delete message or file by its url
---file string        post file path
+--file stringArray   post file path (repeat for multiple files in one message)
 --icon string        icon emoji
 --icon-url string    icon image url
 --nofail             exit with code 0 even on failure (except flag parse errors)

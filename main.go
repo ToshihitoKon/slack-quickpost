@@ -7,11 +7,10 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/slack-go/slack"
 	flag "github.com/spf13/pflag"
@@ -35,10 +34,11 @@ func version() string {
 }
 
 type CliOutput struct {
-	Channel   string `json:"channel,omitempty"`
-	Timestamp string `json:"timestamp,omitempty"`
-	File      string `json:"file,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Channel   string   `json:"channel,omitempty"`
+	Timestamp string   `json:"timestamp,omitempty"`
+	File      string   `json:"file,omitempty"`
+	Files     []string `json:"files,omitempty"`
+	Error     string   `json:"error,omitempty"`
 }
 
 const (
@@ -53,10 +53,10 @@ type Options struct {
 	slackClient SlackClient
 	infoOut     io.Writer
 
-	token    string
-	text     string
-	filepath string
-	blocks   string
+	token     string
+	text      string
+	filepaths []string
+	blocks    string
 
 	mode        string
 	snippetMode bool
@@ -225,7 +225,7 @@ func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient 
 		snippetMode = fs.Bool("snippet", false, "post text as snippet")
 
 		// mode: post file
-		optFile = fs.String("file", "", "post file path")
+		optFiles = fs.StringArray("file", nil, "post file path (repeat for multiple files in one message)")
 
 		// mode: post blocks json
 		optBlocks = fs.String("blocks", "", "post BlockKit json")
@@ -347,8 +347,11 @@ func runWith(args []string, stdin *os.File, stdout, stderr io.Writer, newClient 
 			}
 			opts.text = string(bytes)
 			opts.mode = modeText
-		case *optFile != "":
-			opts.filepath = *optFile
+		case len(*optFiles) > 0:
+			if slices.Contains(*optFiles, "") {
+				errText = append(errText, "--file requires a non-empty path")
+			}
+			opts.filepaths = *optFiles
 			opts.mode = modeFile
 		// --text= のような空の指定を stdin で補うと指定ミスに気づけないため、フラグが 1 つでもあれば読まない
 		case len(modes) == 0 && isReadableStdin(stdin):
@@ -397,7 +400,7 @@ func Do(opts *Options) (*CliOutput, error) {
 		}
 
 		if opts.snippetMode || isOverLimit {
-			output, err := postFile(opts.slackClient, opts.postOpts, strings.NewReader(opts.text), "", len(opts.text))
+			output, err := postSnippet(opts.slackClient, opts.postOpts, opts.text)
 			if err != nil {
 				return nil, fmt.Errorf("failed to upload file: %w", err)
 			}
@@ -421,20 +424,7 @@ func Do(opts *Options) (*CliOutput, error) {
 		return output, nil
 
 	case modeFile:
-		file, err := os.Open(opts.filepath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open file: %s: %w", opts.filepath, err)
-		}
-		defer file.Close()
-		st, err := file.Stat()
-		if err != nil {
-			return nil, fmt.Errorf("failed to stat file: %s: %w", opts.filepath, err)
-		}
-		output, err := postFile(opts.slackClient, opts.postOpts, file, filepath.Base(opts.filepath), int(st.Size()))
-		if err != nil {
-			return nil, fmt.Errorf("failed to upload file: %s: %w", opts.filepath, err)
-		}
-		return output, nil
+		return postFiles(opts.slackClient, opts.postOpts, opts.filepaths)
 
 	case modeDeleteMessage:
 		output, err := deleteMessage(opts.slackClient, opts.deleteTarget.message)
@@ -486,31 +476,6 @@ func postMessage(client SlackClient, postOpts *PostOptions, content slack.MsgOpt
 	output := &CliOutput{
 		Channel:   postedChannel,
 		Timestamp: ts,
-	}
-	return output, nil
-}
-
-func postFile(client SlackClient, postOpts *PostOptions, fileReader io.Reader, filename string, size int) (*CliOutput, error) {
-	if filename == "" {
-		filename = fmt.Sprintf("%s.txt", time.Now().Format("20060102_150405.999999"))
-	}
-	fups := slack.UploadFileParameters{
-		Filename:        filename,
-		FileSize:        size,
-		Reader:          fileReader,
-		Channel:         postOpts.channel,
-		ThreadTimestamp: postOpts.threadTs,
-	}
-	uploaded, err := client.UploadFile(fups)
-	if err != nil {
-		return nil, err
-	}
-	output := &CliOutput{
-		// UploadFile のレスポンス(FileSummary)にはchannel情報が含まれないため、
-		// リクエスト時点のchannelをそのまま使う
-		Channel: postOpts.channel,
-		// Timestamp: UploadFileはtimestampを取得できない
-		File: uploaded.ID,
 	}
 	return output, nil
 }

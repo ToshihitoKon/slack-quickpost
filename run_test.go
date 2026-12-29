@@ -57,7 +57,7 @@ func Test_runWith_postText_autoSnippetOverLimit(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	// postFileはtimestampを取得できないため、omitemptyによりtimestampキー自体が省略される。
+	// shares がまだ空なら timestamp キー自体が省略される。
 	wantStdout := "{\"channel\":\"C123\",\"file\":\"F0000MOCK\"}\n"
 	if stdout != wantStdout {
 		t.Errorf("stdout = %q, want %q", stdout, wantStdout)
@@ -324,8 +324,8 @@ func Test_runWith_deleteMessage(t *testing.T) {
 			if len(client.DeleteMessageCalls) != 1 || client.DeleteMessageCalls[0] != tt.wantTarget {
 				t.Errorf("DeleteMessage calls = %+v, want [%+v]", client.DeleteMessageCalls, tt.wantTarget)
 			}
-			if len(client.PostMessageCalls) != 0 || len(client.UploadFileCalls) != 0 || len(client.DeleteFileCalls) != 0 {
-				t.Errorf("unexpected calls: PostMessage=%v UploadFile=%d DeleteFile=%v", client.PostMessageCalls, len(client.UploadFileCalls), client.DeleteFileCalls)
+			if len(client.PostMessageCalls) != 0 || len(client.UploadToURLCalls) != 0 || len(client.DeleteFileCalls) != 0 {
+				t.Errorf("unexpected calls: PostMessage=%v UploadToURL=%d DeleteFile=%v", client.PostMessageCalls, len(client.UploadToURLCalls), client.DeleteFileCalls)
 			}
 			want := "{\"channel\":\"C123\",\"timestamp\":\"1700000000.000200\"}\n"
 			if stdout != want {
@@ -349,8 +349,8 @@ func Test_runWith_deleteFile(t *testing.T) {
 	if len(client.DeleteFileCalls) != 1 || client.DeleteFileCalls[0] != "F0123ABCD" {
 		t.Errorf("DeleteFile calls = %v, want [F0123ABCD]", client.DeleteFileCalls)
 	}
-	if len(client.DeleteMessageCalls) != 0 || len(client.PostMessageCalls) != 0 || len(client.UploadFileCalls) != 0 {
-		t.Errorf("unexpected calls: DeleteMessage=%+v PostMessage=%v UploadFile=%d", client.DeleteMessageCalls, client.PostMessageCalls, len(client.UploadFileCalls))
+	if len(client.DeleteMessageCalls) != 0 || len(client.PostMessageCalls) != 0 || len(client.UploadToURLCalls) != 0 {
+		t.Errorf("unexpected calls: DeleteMessage=%+v PostMessage=%v UploadToURL=%d", client.DeleteMessageCalls, client.PostMessageCalls, len(client.UploadToURLCalls))
 	}
 	want := "{\"file\":\"F0123ABCD\"}\n"
 	if stdout != want {
@@ -877,16 +877,13 @@ func Test_runWith_stdin_uploadsSnippet(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit code = %d, want 0 (stdout = %q)", code, stdout)
 			}
-			if len(client.UploadFileCalls) != 1 {
-				t.Fatalf("UploadFile calls = %d, want 1", len(client.UploadFileCalls))
+			if len(client.GetUploadURLCalls) != 1 || len(client.UploadToURLCalls) != 1 {
+				t.Fatalf("GetUploadURL calls = %d, UploadToURL calls = %d, want 1 each", len(client.GetUploadURLCalls), len(client.UploadToURLCalls))
 			}
-			upload := client.UploadFileCalls[0]
-			uploaded, err := io.ReadAll(upload.Reader)
-			if err != nil {
-				t.Fatalf("failed to read uploaded content: %s", err)
-			}
-			if string(uploaded) != tt.content || upload.FileSize != len(tt.content) {
-				t.Errorf("uploaded %d bytes (FileSize = %d), want the same %d bytes as stdin", len(uploaded), upload.FileSize, len(tt.content))
+			uploaded := client.UploadToURLCalls[0].content
+			size := client.GetUploadURLCalls[0].FileSize
+			if uploaded != tt.content || size != len(tt.content) {
+				t.Errorf("uploaded %d bytes (FileSize = %d), want the same %d bytes as stdin", len(uploaded), size, len(tt.content))
 			}
 		})
 	}

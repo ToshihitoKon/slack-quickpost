@@ -17,7 +17,7 @@ func TestDo(t *testing.T) {
 		text         string
 		mode         string
 		snippetMode  bool
-		filepath     string
+		filepaths    []string
 		deleteTarget deleteRef
 		expect       expect
 	}{
@@ -55,7 +55,7 @@ func TestDo(t *testing.T) {
 			title:       "upload file",
 			snippetMode: true,
 			mode:        modeFile,
-			filepath:    "tests/upload.txt",
+			filepaths:   []string{"tests/upload.txt"},
 			expect: expect{
 				success:     true,
 				contentType: "file",
@@ -99,7 +99,7 @@ func TestDo(t *testing.T) {
 				mode:        tt.mode,
 
 				token:        "testtoken",
-				filepath:     tt.filepath,
+				filepaths:    tt.filepaths,
 				snippetMode:  tt.snippetMode,
 				deleteTarget: tt.deleteTarget,
 				postOpts: &PostOptions{
